@@ -14,6 +14,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:share_plus/share_plus.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -24,6 +26,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Settings settings = Settings();
+  String? version;
 
   @override
   void initState() {
@@ -33,8 +36,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   void getSettings() async {
     final Settings settingsFromDb = await ref.read(counterRepositoryProvider).getSettings();
+    final packageInfo = await PackageInfo.fromPlatform();
     setState(() {
       settings = settingsFromDb;
+      version = packageInfo.version;
     });
   }
 
@@ -67,7 +72,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         });
   }
 
-  exportData(BuildContext ctx) async {
+  void _exportData(BuildContext ctx) async {
     Directory? downloadDirectory;
     if (Platform.isAndroid) {
       bool? hasStoragePermission = await PermissionUtils.storagePermission();
@@ -140,7 +145,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  importData(BuildContext ctx) async {
+  void _importData(BuildContext ctx) async {
     FilePickerResult? result = await FilePicker.platform.pickFiles();
     if (result != null) {
       final File file = File(result.files.single.path!);
@@ -193,6 +198,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           validateLabel: AppLocalizations.of(ctx)!.ok
       );
     }
+  }
+
+  void _resetData(BuildContext context) {
+    _showDialog(
+      context,
+      Text(AppLocalizations.of(context)!.warning),
+      Text(AppLocalizations.of(context)!.warningMsgDeleteAllCounters),
+          () async {
+        await ref.read(counterRepositoryProvider).deleteAllFolders();
+        await ref.read(counterRepositoryProvider).deleteAllCounters();
+        bool result = await ref.read(counterRepositoryProvider).deleteAllStatistics();
+        if (result) {
+          ref.read(foldersProvider.notifier).refresh();
+          if (!context.mounted) {
+            return;
+          }
+          final SnackBar snackBar = SnackBar(
+            content: Row(
+              children: [
+                const Icon(Icons.check_circle_outline, color: Colors.white),
+                const SizedBox(width: 10),
+                Flexible(child: Text(AppLocalizations.of(context)!.successfulMsgDeleteAllData)),
+              ],
+            ),
+          );
+          ScaffoldMessenger.of(context).showSnackBar(snackBar);
+        }
+      },
+    );
   }
 
   @override
@@ -253,46 +287,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   title: Text(AppLocalizations.of(context)!.deleteAllCounters),
                   subtitle: Text(
                       AppLocalizations.of(context)!.deleteAllCountersSummary),
-                  onTap: () {
-                    _showDialog(
-                      context,
-                      Text(AppLocalizations.of(context)!.warning),
-                      Text(AppLocalizations.of(context)!.warningMsgDeleteAllCounters),
-                      () async {
-                        await ref.read(counterRepositoryProvider).deleteAllFolders();
-                        await ref.read(counterRepositoryProvider).deleteAllCounters();
-                        bool result = await ref.read(counterRepositoryProvider).deleteAllStatistics();
-                        if (result) {
-                          ref.read(foldersProvider.notifier).refresh();
-                          if (!context.mounted) {
-                            return;
-                          }
-                          final SnackBar snackBar = SnackBar(
-                            content: Row(
-                              children: [
-                                const Icon(Icons.check_circle_outline, color: Colors.white),
-                                const SizedBox(width: 10),
-                                Flexible(child: Text(AppLocalizations.of(context)!.successfulMsgDeleteAllData)),
-                              ],
-                            ),
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(snackBar);
-                        }
-                      },
-                    );
-                  },
+                  onTap: () => _resetData(context),
                 ),
                 const Divider(),
                 ListTile(
                   title: Text(AppLocalizations.of(context)!.exportData),
                   subtitle: Text(AppLocalizations.of(context)!.exportDataSummary),
-                  onTap: () => exportData(context),
+                  onTap: () => _exportData(context),
                 ),
                 const Divider(),
                 ListTile(
                   title: Text(AppLocalizations.of(context)!.importData),
                   subtitle: Text(AppLocalizations.of(context)!.importDataSummary),
-                  onTap: () => importData(context),
+                  onTap: () => _importData(context),
                 ),
               ],
             ),
@@ -305,7 +312,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(),
                 ListTile(
                   title: Text(AppLocalizations.of(context)!.version),
-                  subtitle: Text('1.0.0'),
+                  subtitle: Text(version != null ? version! : ''),
                   onTap: () {},
                 ),
                 const Divider(),
@@ -318,7 +325,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ListTile(
                   title: Text(AppLocalizations.of(context)!.share),
                   subtitle: Text(AppLocalizations.of(context)!.shareSummary),
-                  onTap: () {},
+                  onTap: () => _shareApplication(context),
                 ),
                 const Divider(),
                 ListTile(
@@ -343,6 +350,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  _shareApplication(BuildContext context) async {
+    final result = await Share.share('https://example.com', subject: AppLocalizations.of(context)!.shareSummary);
+    if (!context.mounted) {
+      return;
+    }
+    if (result.status == ShareResultStatus.success) {
+      final SnackBar snackBar = SnackBar(
+        content: Row(
+          children: [
+            const Icon(Icons.check_circle_outline, color: Colors.white),
+            const SizedBox(width: 10),
+            Flexible(child: Text(AppLocalizations.of(context)!.thankYouForSharing)),
+          ],
+        ),
+      );
+      ScaffoldMessenger.of(context).showSnackBar(snackBar);
+    }
   }
 }
 
